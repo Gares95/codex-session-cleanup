@@ -1,33 +1,34 @@
 # Compatibility matrix
 
 Contract version 2 (draft) and version 1 (stable) against each backend.
-Version 2 stays a draft until both backends conform to it (SPEC §6); version
-1 remains stable, and its record below is unchanged.
+Both backends now conform to draft version 2 (SPEC §6). It stays a draft
+until it is promoted to stable by a separate, explicit decision; version 1
+remains stable, and its record below is unchanged.
 
 Legend: ✅ pass · ⏭️ skipped because a required capability is unsupported
-and reported as such (SPEC §6) · ⏳ not yet measured · ❌ semantic failure.
+and reported as such (SPEC §6) · ❌ semantic failure.
 
 ## Version 2 (draft)
 
-Claude Code measured 2026-12-21. Codex has not been aligned with version 2
-yet.
+Claude Code measured 2026-12-21; Codex measured 2026-12-22. Both revisions
+are unmerged feature branches; neither is a release.
 
 | Backend | Revision measured | Status |
 |---|---|---|
 | Claude Code (`claude-session-cleanup`) | `feat/all-selector-contract-v2` at `4ffd51a` (implementation and tests; unmerged feature branch, unreleased) | Conforms to the draft |
-| Codex (`codex-session-cleanup`) | — | ⏳ Pending version-2 alignment; still conforms to version 1 (below) |
+| Codex (`codex-session-cleanup`) | `feat/all-selector-contract-v2` at `e07278a` (unmerged feature branch, unreleased; tool version 1.0.0; Codex CLI 0.179.0) | Conforms to the draft |
 
 ### Summary
 
 | | Claude Code | Codex |
 |---|---|---|
-| Version-1 fixtures (01–15), run with `select_all: false` | 14 ✅, 1 ⏭️ (`pinning`) | ⏳ |
-| Version-2 fixture (16) | 1 ✅ | ⏳ |
-| Semantic failures | **0** | ⏳ |
-| Preview validates against `preview-v2.schema.json` | ✅ | ⏳ |
-| Every preview emits `schema_version: 2` and `policy.select_all` | ✅ | ⏳ |
-| Contract files match `SHA256SUMS` | ✅ | ⏳ |
-| Conforms to version 2 | ✅ (draft) | ⏳ |
+| Version-1 fixtures (01–15), run with `select_all: false` | 14 ✅, 1 ⏭️ (`pinning`) | 15 ✅, 0 ⏭️ |
+| Version-2 fixture (16) | 1 ✅ | 1 ✅ |
+| Semantic failures | **0** | **0** |
+| Preview validates against `preview-v2.schema.json` | ✅ | ✅ |
+| Every preview emits `schema_version: 2` and `policy.select_all` | ✅ | ✅ |
+| Contract files match `SHA256SUMS` | ✅ | ✅ |
+| Conforms to version 2 | ✅ (draft) | ✅ (draft) |
 
 How Claude Code was measured: `tests/test_conformance.py` runs the
 version-1 fixtures with `select_all` off and the version-2 fixture with it
@@ -41,11 +42,20 @@ packaged-script copies of tests that patch the canonical module (run by
 `tools/test_agensi_bundle.py` instead), and one test that only runs off
 Linux. CI runs it on Linux, macOS, and Windows with Python 3.10 to 3.13.
 
+How Codex was measured: its conformance tests run all 16 fixtures through
+the real policy engine with no skip path; previews (titles opt-in) validate
+against `preview-v2.schema.json`; the stable version-1 hashes stay pinned and
+`SHA256SUMS` is verified. Full suite: 101 tests, all passing; the suite
+against the extracted package script: 81 tests, all passing; public CI 12/12
+on Linux, macOS, and Windows at `e07278a`. A read-only compatibility probe
+passed against Codex CLI 0.179.0; no real Codex session was archived or
+deleted.
+
 ### Version-2 fixtures
 
 | Case | Claude Code | Codex |
 |---|---|---|
-| 16 select-all-eligible | ✅ | ⏳ |
+| 16 select-all-eligible | ✅ | ✅ |
 
 The version-1 fixtures and their results are unchanged; see version 1
 below.
@@ -66,6 +76,25 @@ below.
   scope and refuses on any difference. Version-1 plans are still accepted
   as `select_all: false`; 1.1.0 refuses version-2 plans as an unsupported
   version.
+
+### Codex `--all`
+
+- **Selector.** The same rule: every in-scope group that is neither
+  excluded nor protected is selected, with `all-eligible`; nothing is
+  retained and non-excluded groups stay ranked. It is refused with
+  `--older-than` or `--keep-latest`, and `--project current` stays the
+  default exact scope, independent of `--all`. Text output calls an action
+  that is not applied the `previewed action`.
+- **Unchanged.** Capabilities: `archive` native and reversible by Codex
+  (preview, then explicit `--apply`); `delete` irreversible and
+  `requires_saved_plan: true` (ordinary `--apply` refused; `--save-plan`,
+  review, `--apply-plan`); `quarantine` unsupported; pinning supported.
+  Active and pinned protection, malformed-metadata exclusion, descendant
+  cascade, locking, and per-root revalidation.
+- **Saved plans** (backend-specific, SPEC §1). Codex plan format 2 records
+  `selectAll`; format-1 plans are accepted only after full current
+  revalidation; the previous public format-1 build refuses format-2 plans as
+  an unsupported version.
 
 ## Version 1 (stable)
 
@@ -215,5 +244,7 @@ These are reported through `capabilities`, `activity_timestamp`, and
   `policy.select_all`, reason `all-eligible`, `preview-v2.schema.json`, and
   fixture `16-select-all-eligible` (fixture version 2). Version 1 is kept
   unchanged as `SPEC-v1.md`, `preview-v1.schema.json`, and fixtures 01–15.
-  Claude Code conforms on `feat/all-selector-contract-v2`; Codex alignment
-  pending.
+  Both backends conform on their `feat/all-selector-contract-v2` branches
+  (Claude Code `4ffd51a`, measured 2026-12-21; Codex `e07278a`, measured
+  2026-12-22). Version 2 remains a draft: not promoted, merged, or
+  released.
