@@ -1,0 +1,192 @@
+{
+  "format": "session-cleanup/conformance-case",
+  "version": 2,
+  "id": "select-all-eligible",
+  "description": "--all selects every in-scope group that is neither excluded nor protected, with the reason all-eligible only. Protection, exclusion, and scope still apply; nothing is retained; every non-excluded group is still ranked, and excluded groups take no rank.",
+  "requires": [],
+  "evaluated_at": "2026-10-25T12:00:00Z",
+  "scope": {
+    "mode": "current",
+    "path": "/work/repo"
+  },
+  "policy": {
+    "select_all": true,
+    "older_than_hours": null,
+    "keep_latest": null
+  },
+  "sessions": [
+    {
+      "id": "a",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 1,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "b",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 2,
+      "state": "running",
+      "metadata": "valid"
+    },
+    {
+      "id": "c",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 2400,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "c1",
+      "parent": "c",
+      "project": "/work/repo",
+      "hours_ago": 48,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "d",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 24,
+      "state": "idle",
+      "metadata": "malformed"
+    },
+    {
+      "id": "e",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 12,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "e1",
+      "parent": "e",
+      "project": "/work/other",
+      "hours_ago": 6,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "f",
+      "parent": null,
+      "project": "/work/other",
+      "hours_ago": 720,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "g",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 168,
+      "state": "idle",
+      "metadata": "valid"
+    },
+    {
+      "id": "h",
+      "parent": null,
+      "project": "/work/repo",
+      "hours_ago": 168,
+      "state": "idle",
+      "metadata": "valid"
+    }
+  ],
+  "expected": [
+    {
+      "group": "a",
+      "status": "selected",
+      "rank": 1,
+      "reasons_include": [
+        "all-eligible"
+      ],
+      "reasons_exclude": [
+        "older-than",
+        "outside-latest",
+        "within-latest",
+        "newer-than-cutoff"
+      ]
+    },
+    {
+      "group": "b",
+      "status": "protected",
+      "rank": 2,
+      "reasons_include": [
+        "running"
+      ],
+      "reasons_exclude": [
+        "all-eligible",
+        "within-latest",
+        "newer-than-cutoff"
+      ]
+    },
+    {
+      "group": "c",
+      "status": "selected",
+      "rank": 3,
+      "reasons_include": [
+        "all-eligible"
+      ],
+      "reasons_exclude": [
+        "older-than",
+        "outside-latest",
+        "within-latest",
+        "newer-than-cutoff"
+      ]
+    },
+    {
+      "group": "d",
+      "status": "excluded",
+      "rank": null,
+      "reasons_include": [
+        "metadata-malformed"
+      ],
+      "reasons_exclude": [
+        "all-eligible"
+      ]
+    },
+    {
+      "group": "e",
+      "status": "excluded",
+      "rank": null,
+      "reasons_include": [
+        "related-outside-scope"
+      ],
+      "reasons_exclude": [
+        "all-eligible"
+      ]
+    },
+    {
+      "group": "g",
+      "status": "selected",
+      "rank": 4,
+      "reasons_include": [
+        "all-eligible"
+      ],
+      "reasons_exclude": [
+        "older-than",
+        "outside-latest",
+        "within-latest",
+        "newer-than-cutoff"
+      ]
+    },
+    {
+      "group": "h",
+      "status": "selected",
+      "rank": 5,
+      "reasons_include": [
+        "all-eligible"
+      ],
+      "reasons_exclude": [
+        "older-than",
+        "outside-latest",
+        "within-latest",
+        "newer-than-cutoff"
+      ]
+    }
+  ]
+}

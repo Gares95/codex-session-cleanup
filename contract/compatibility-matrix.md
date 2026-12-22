@@ -1,6 +1,75 @@
 # Compatibility matrix
 
-Contract version 1 (stable) against each backend. Codex measured
+Contract version 2 (draft) and version 1 (stable) against each backend.
+Version 2 stays a draft until both backends conform to it (SPEC §6); version
+1 remains stable, and its record below is unchanged.
+
+Legend: ✅ pass · ⏭️ skipped because a required capability is unsupported
+and reported as such (SPEC §6) · ⏳ not yet measured · ❌ semantic failure.
+
+## Version 2 (draft)
+
+Claude Code measured 2026-12-21. Codex has not been aligned with version 2
+yet.
+
+| Backend | Revision measured | Status |
+|---|---|---|
+| Claude Code (`claude-session-cleanup`) | `feat/all-selector-contract-v2` at `4ffd51a` (implementation and tests; unmerged feature branch, unreleased) | Conforms to the draft |
+| Codex (`codex-session-cleanup`) | — | ⏳ Pending version-2 alignment; still conforms to version 1 (below) |
+
+### Summary
+
+| | Claude Code | Codex |
+|---|---|---|
+| Version-1 fixtures (01–15), run with `select_all: false` | 14 ✅, 1 ⏭️ (`pinning`) | ⏳ |
+| Version-2 fixture (16) | 1 ✅ | ⏳ |
+| Semantic failures | **0** | ⏳ |
+| Preview validates against `preview-v2.schema.json` | ✅ | ⏳ |
+| Every preview emits `schema_version: 2` and `policy.select_all` | ✅ | ⏳ |
+| Contract files match `SHA256SUMS` | ✅ | ⏳ |
+| Conforms to version 2 | ✅ (draft) | ⏳ |
+
+How Claude Code was measured: `tests/test_conformance.py` runs the
+version-1 fixtures with `select_all` off and the version-2 fixture with it
+on, through the real grouping and policy code, and checks status, rank,
+`reasons_include`, and `reasons_exclude`; it also pins the SHA-256 of every
+version-1 file and checks that `preview-v2.schema.json` differs from
+version 1 only as documented. `tests/test_cli.py` validates previews of
+every selection mode against `preview-v2.schema.json`. Full suite: 293
+tests, 6 skips on Linux (Python 3.12): the pinning fixture, four
+packaged-script copies of tests that patch the canonical module (run by
+`tools/test_agensi_bundle.py` instead), and one test that only runs off
+Linux. CI runs it on Linux, macOS, and Windows with Python 3.10 to 3.13.
+
+### Version-2 fixtures
+
+| Case | Claude Code | Codex |
+|---|---|---|
+| 16 select-all-eligible | ✅ | ⏳ |
+
+The version-1 fixtures and their results are unchanged; see version 1
+below.
+
+### Claude Code `--all`
+
+- **Selector.** `--all` (`select_all: true`) selects every in-scope group
+  that is neither excluded nor protected, with `all-eligible`. It is
+  refused with `--older-than` or `--keep-latest`; zero values of those stay
+  refused. It is independent of `--project`: `--all` alone stays in the
+  exact current directory.
+- **Unchanged.** Scope, exclusion, every protection, ranking, statuses,
+  titles opt-in, capabilities (`archive` and `quarantine` unsupported;
+  `delete` supported only on Linux, through a reviewed saved plan), and
+  pinning unsupported.
+- **Saved plans** (backend-specific, SPEC §1). Format version 2 records
+  `select_all`; applying an `--all` plan re-evaluates every group in its
+  scope and refuses on any difference. Version-1 plans are still accepted
+  as `select_all: false`; 1.1.0 refuses version-2 plans as an unsupported
+  version.
+
+## Version 1 (stable)
+
+Contract version 1 against each backend. Codex measured
 2026-10-29; Claude Code re-measured 2026-10-31 after adding permanent delete.
 
 | Backend | Revision measured | Agent version |
@@ -11,7 +80,7 @@ Contract version 1 (stable) against each backend. Codex measured
 Legend: ✅ pass · ⏭️ skipped because a required capability is unsupported
 and reported as such (SPEC §6) · ❌ semantic failure.
 
-## Summary
+### Summary
 
 | | Claude Code | Codex |
 |---|---|---|
@@ -36,7 +105,7 @@ How each result was measured:
   schema; `ContractIntegrityTests` verifies `SHA256SUMS`. Full suite: 72
   tests, all passing.
 
-## The pinning skip
+### The pinning skip
 
 Fixture `15-pinned-group-protected` requires `pinning`. Claude Code has no
 pin, favourite, or equivalent marker that this tool could read, so
@@ -46,7 +115,7 @@ This is a capability gap, not a semantic deviation: every other protection,
 retention, and exclusion rule applies unchanged. If Claude Code gains pinning
 and the backend starts reporting `pinning: true`, the fixture must then pass.
 
-## Claude Code permanent delete
+### Claude Code permanent delete
 
 The fixtures test selection semantics, not mutation, and are unaffected by
 the actions a backend offers. Measured 2026-10-31:
@@ -70,7 +139,7 @@ the actions a backend offers. Measured 2026-10-31:
   unsupported; fixture results 14 pass, 1 capability skip, 0 semantic
   failures.
 
-## Conformance fixtures
+### Conformance fixtures
 
 | Case | Claude Code | Codex |
 |---|---|---|
@@ -90,7 +159,7 @@ the actions a backend offers. Measured 2026-10-31:
 | 14 malformed-descendant-excluded | ✅ | ✅ |
 | 15 pinned-group-protected | ⏭️ `pinning` unsupported | ✅ |
 
-## Contract elements
+### Contract elements
 
 | Element | Claude Code | Codex |
 |---|---|---|
@@ -142,3 +211,9 @@ These are reported through `capabilities`, `activity_timestamp`, and
 - **Version 1, capability update (2026-10-31).** Claude Code gained
   tool-performed permanent delete on Linux. Wording only (SPEC §3.1 and
   §4.3, this matrix); no rule, field, schema, or fixture changed.
+- **Draft 2 (2026-12-21).** Adds the all-eligible selector: required
+  `policy.select_all`, reason `all-eligible`, `preview-v2.schema.json`, and
+  fixture `16-select-all-eligible` (fixture version 2). Version 1 is kept
+  unchanged as `SPEC-v1.md`, `preview-v1.schema.json`, and fixtures 01–15.
+  Claude Code conforms on `feat/all-selector-contract-v2`; Codex alignment
+  pending.

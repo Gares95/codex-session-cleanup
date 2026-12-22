@@ -1,4 +1,4 @@
-# Session cleanup contract, version 1
+# Session cleanup contract, version 2 (draft)
 
 This contract aligns `claude-session-cleanup` and `codex-session-cleanup` so
 that a future single skill (`agent-session-cleanup`) can drive both through
@@ -6,7 +6,7 @@ independent backends. It defines:
 
 1. retention-policy semantics ([§2](#2-retention-semantics));
 2. a versioned preview JSON document ([§4](#4-preview-json-document)),
-   specified by [`preview-v1.schema.json`](preview-v1.schema.json);
+   specified by [`preview-v2.schema.json`](preview-v2.schema.json);
 3. shared safety terminology ([§3](#3-terminology)).
 
 Declarative conformance cases live in [`fixtures/`](fixtures/); conformance
@@ -19,8 +19,14 @@ There is no shared runtime package. Each repository vendors this directory
 (byte-identical copy, verified by `SHA256SUMS`) and tests its own
 implementation against it.
 
-Status: **stable, version 1.** Both backends conform (§6); see
-[`compatibility-matrix.md`](compatibility-matrix.md). Changes follow §5.
+Status: **draft, version 2.** Version 2 adds one selection mode, the
+explicit all-eligible selector (`--all`, `select_all`; §2.5), and changes
+nothing else ([§7](#7-changes-from-version-1)). It becomes stable only when
+both backends conform (§6); see
+[`compatibility-matrix.md`](compatibility-matrix.md). Until then it may
+still change. Version 1 remains stable and is kept unchanged in
+[`SPEC-v1.md`](SPEC-v1.md) and
+[`preview-v1.schema.json`](preview-v1.schema.json). Changes follow §5.
 
 ## 1. Scope and non-goals
 
@@ -80,6 +86,11 @@ through an old parent.
   repositories never match.
 - `all`: every discoverable group. Must be requested explicitly.
 
+Scope (`--project current|all`) says *where* a policy looks; it is
+independent of the all-eligible selector (`--all`, §2.5), which says *how
+much* of the scope is selected. `--all` alone uses the default `current`
+scope.
+
 In `current` scope:
 
 - a group is in scope if any member belongs to the scope path;
@@ -99,8 +110,8 @@ Every in-scope group has exactly one status:
 |---|---|---|
 | `excluded` | The group cannot be evaluated safely: unknown, malformed, or ambiguous metadata, unverifiable identity, or a scope-crossing relationship | No |
 | `protected` | A safety rule forbids selection whatever the policy says | Yes |
-| `retained` | The policy keeps it (too recent, or within the latest N) | Yes |
-| `selected` | Every policy selector applies and no protection does | Yes |
+| `retained` | The policy keeps it (too recent, or within the latest N); never with `--all` | Yes |
+| `selected` | The policy's selection mode selects it (§2.5) and no protection applies | Yes |
 
 Precedence is `excluded` > `protected` > `retained` > `selected`. `reasons`
 lists every applicable reason of the winning status and, for `protected`,
@@ -108,18 +119,31 @@ also any retention reasons, in registry order (§3.3).
 
 ### 2.5 Policy selectors
 
-At least one selector is required.
+A policy uses exactly one of two selection modes:
 
+| Mode | Selectors | `policy.select_all` |
+|---|---|---|
+| Age and latest N | `--older-than`, `--keep-latest`, or both | `false` |
+| All eligible | `--all`, alone | `true` |
+
+A request with no selector, or one that combines `--all` with
+`--older-than` or `--keep-latest`, is a usage error. Zero values
+(`--older-than 0h`, `--older-than 0d`, `--keep-latest 0`) remain usage
+errors: they are never a way to select everything, which is requested
+explicitly with `--all`.
+
+- **Ranking** (both modes). The **ranking universe** is every in-scope
+  group that is not excluded (selected, retained, and protected groups
+  alike). Groups are ordered by last activity descending, then by
+  `group_id` ascending (byte-wise on the canonical lowercase id). Ranks
+  start at 1. Each group counts once, however many sessions it contains.
+  Excluded groups are not ranked (`rank: null`).
 - **`--older-than DURATION`** — positive whole hours (`48h`) or days (`7d`).
   The cutoff is computed once: `cutoff = evaluated_at - DURATION`. A group
   is old only if `last_activity < cutoff` (strict). Otherwise it is retained
   with `newer-than-cutoff`.
-- **`--keep-latest N`** — positive integer. The **ranking universe** is every
-  in-scope group that is not excluded (selected, retained, and protected
-  groups alike). Groups are ordered by last activity descending, then by
-  `group_id` ascending (byte-wise on the canonical lowercase id). Ranks
-  start at 1. A group with rank ≤ N is retained with `within-latest`.
-  - Each group counts once, however many sessions it contains.
+- **`--keep-latest N`** — positive integer. A group with rank ≤ N is
+  retained with `within-latest`.
   - Protected groups occupy ranks: "keep latest 5" keeps the five most
     recent groups, whatever else protects them.
   - Excluded groups do not occupy ranks. Removing them can only move other
@@ -127,7 +151,26 @@ At least one selector is required.
     kept.
 - **Combination** — intersection. A group is selected only if it is old (when
   `--older-than` is given) **and** ranked above N (when `--keep-latest` is
-  given) **and** not protected.
+  given) **and** not protected. Its reasons are `older-than` and/or
+  `outside-latest`.
+- **`--all`** (`select_all: true`) — every in-scope group that is neither
+  excluded nor protected is selected, with the reason `all-eligible`.
+  - It sets selection breadth, not scope: it applies within the scope of
+    §2.3 (`current` unless `all` is requested explicitly).
+  - It overrides no safety rule. Scope, exclusion (including
+    `related-outside-scope`, malformed metadata, and ambiguous ancestry),
+    and every protection (§3.3) apply exactly as in the other mode.
+    Excluded groups stay excluded and unranked; protected groups stay
+    protected.
+  - No retention rule applies, so no group is `retained`. Ranks are still
+    assigned as above.
+  - A selected group's `reasons` is exactly `["all-eligible"]`;
+    `older-than` and `outside-latest` are never emitted with it. A protected
+    group lists only its protection reasons.
+  - "All" means every *eligible, discoverable, in-scope* group. It never
+    covers protected, excluded, or out-of-scope groups, nor sessions the
+    backend cannot discover (for example sessions missing from an agent's
+    index).
 
 ### 2.6 Determinism
 
@@ -181,7 +224,7 @@ reversibility.
 | Term | Definition |
 |---|---|
 | **Selected** | Eligible for the requested action under the policy. In a preview, nothing happens to it |
-| **Retained** | Kept because the policy says so (`newer-than-cutoff`, `within-latest`) |
+| **Retained** | Kept because the policy says so (`newer-than-cutoff`, `within-latest`); never under `--all` |
 | **Protected** | Kept because a safety rule forbids acting on it |
 | **Excluded** | Not evaluated because its metadata is unknown, malformed, ambiguous, or crosses the scope; never selected, never ranked |
 | **Kept** | Informal umbrella for retained + protected + excluded |
@@ -198,6 +241,7 @@ order in which reasons appear in `reasons`.
 |---|---|---|---|
 | `older-than` | selected | Last activity before the cutoff | both |
 | `outside-latest` | selected | Ranked above N | both |
+| `all-eligible` | selected | Selected by `--all` (`select_all: true`); the only reason of such a group | both |
 | `invoking-session` | protected | The session running the tool | Claude Code |
 | `pinned` | protected | Pinned by the user in the agent | Codex |
 | `running` | protected | The agent reports, or a verified signal shows, the session is running or loaded | both |
@@ -230,7 +274,7 @@ are backend-specific and free-form-but-stable (for example
 
 ## 4. Preview JSON document
 
-Normative definition: [`preview-v1.schema.json`](preview-v1.schema.json).
+Normative definition: [`preview-v2.schema.json`](preview-v2.schema.json).
 
 ### 4.1 Conventions
 
@@ -254,7 +298,7 @@ Normative definition: [`preview-v1.schema.json`](preview-v1.schema.json).
 | Field | Type | Notes |
 |---|---|---|
 | `schema` | `"session-cleanup/preview"` | |
-| `schema_version` | `1` | |
+| `schema_version` | `2` | |
 | `agent` | `"claude-code"` \| `"codex"` | Backend identifier |
 | `agent_version` | string \| null | Installed agent version if the backend queried it (Codex); `null` if it never runs the agent (Claude Code) |
 | `tool` | `{name, version}` | |
@@ -262,13 +306,30 @@ Normative definition: [`preview-v1.schema.json`](preview-v1.schema.json).
 | `changes_made` | `false` | |
 | `evaluated_at` | timestamp | The single planning clock |
 | `scope` | `{mode, path}` | `path` is the scope path for `current`, `null` for `all` |
-| `policy` | object | `older_than_seconds`, `cutoff`, `keep_latest`, `min_idle_seconds`, `combination: "intersection"`, `ranking_unit: "root-group"`, `requested_action` |
+| `policy` | object | See §4.2.1 |
 | `activity_timestamp` | object | `source`, `kind`, `resolution`, `conservative` (§2.7) |
 | `capabilities` | object | See §4.3 |
 | `totals` | object | `groups`, `sessions`, `bytes` counts per status, and `reasons` counts per status |
 | `groups` | array | Ordered by status (`selected`, `retained`, `protected`, `excluded`), then last activity descending, then `group_id` |
 | `warnings` | array of `{code, subject}` | Document-wide conditions; `subject` is a path, id, or `null` |
 | `extensions` | object | Backend-specific |
+
+#### 4.2.1 Policy
+
+| Field | Type | Notes |
+|---|---|---|
+| `select_all` | boolean | Required. `true`: the all-eligible mode (§2.5); `older_than_seconds`, `cutoff`, and `keep_latest` are then `null`. `false`: at least one of `older_than_seconds` and `keep_latest` is non-null |
+| `older_than_seconds` | integer ≥ 1 \| null | `--older-than` |
+| `cutoff` | timestamp \| null | `evaluated_at - older_than_seconds`; `null` without an age selector |
+| `keep_latest` | integer ≥ 1 \| null | `--keep-latest` |
+| `min_idle_seconds` | integer ≥ 1 \| null | A backend's minimum-idle guard, `null` if it has none |
+| `combination` | `"intersection"` | How age and latest N combine (§2.5) |
+| `ranking_unit` | `"root-group"` | |
+| `requested_action` | `null` \| `"archive"` \| `"quarantine"` \| `"delete"` | The action being previewed. A preview never performs it |
+
+The schema rejects inconsistent selector combinations (`oneOf` on
+`policy`). A producer of version 2 always emits `select_all`, also for
+policies that version 1 could express (`select_all: false`).
 
 ### 4.3 Capabilities
 
@@ -342,16 +403,27 @@ Example (the Codex backend):
 ## 5. Versioning and compatibility
 
 - `schema_version` identifies the document shape and the semantics of §2.
-- Within version 1:
+- Version 1 is stable and frozen. [`SPEC-v1.md`](SPEC-v1.md),
+  [`preview-v1.schema.json`](preview-v1.schema.json), and the version-1
+  fixtures (§6) never change.
+- Version 2 adds the required core field `policy.select_all`, the
+  all-eligible selection mode, and the reason code `all-eligible` (§7).
+  While it is a draft it may still change, by agreement between both
+  backends; once it is stable the rules below apply to it.
+- Within a stable version:
   - new reason codes (§3.3), mutation-blocker codes, warning codes, and
     `title_source` / `last_activity_source` values may be added;
   - anything may be added inside `extensions`;
   - nothing else changes. Adding, removing, renaming, or retyping a core
-    field, or changing a rule in §2, requires version 2.
-- Producers emit exactly one version. Consumers must check `schema` and
-  `schema_version` first and refuse versions they do not know.
-- Conformance fixtures carry their own `format`/`version`; a semantic change
-  that alters any expected outcome is a version-2 change.
+    field, or changing a rule in §2, requires a new version.
+- Producers emit exactly one version. A producer that implements version 2
+  emits `schema_version: 2` for every preview, including policies that
+  version 1 could also express; it never switches versions by policy.
+  Consumers must check `schema` and `schema_version` first and refuse
+  versions they do not know.
+- Conformance fixtures carry their own `format`/`version`
+  ([`fixtures/README.md`](fixtures/README.md)); a semantic change that alters
+  any expected outcome is a new contract version.
 - The contract directory is vendored byte-identically into both repositories
   (`contract/** -text` in `.gitattributes`). `SHA256SUMS` lists every file;
   each repository's tests verify it, so an accidental edit fails the build and
@@ -360,13 +432,18 @@ Example (the Codex backend):
 
 ## 6. Conformance
 
-A backend conforms to version 1 when:
+A backend conforms to version 2 when:
 
 1. every preview it produces validates against
-   [`preview-v1.schema.json`](preview-v1.schema.json) and follows §2–§4; and
+   [`preview-v2.schema.json`](preview-v2.schema.json) and follows §2–§4; and
 2. every fixture in [`fixtures/`](fixtures/) passes through its own policy
-   engine (exact status and rank, required reasons present), except fixtures
-   it may skip under the rule below.
+   engine (exact status and rank, required reasons present, excluded reasons
+   absent), except fixtures it may skip under the rule below. Version-1
+   fixtures are evaluated with `select_all: false`; version-2 fixtures state
+   `select_all` explicitly.
+
+Conformance to version 1 is defined in [`SPEC-v1.md`](SPEC-v1.md) and uses
+the version-1 fixtures only.
 
 A fixture's `requires` list names capabilities from §4.3 (`pinning` refers to
 `capabilities.pinning`). A backend may skip a fixture **only** when it
@@ -380,3 +457,33 @@ backend.
 Unsupported capabilities never relax the semantics of supported ones: a
 backend without pinning still applies every other protection, retention, and
 exclusion rule exactly.
+
+## 7. Changes from version 1
+
+| Area | Version 1 | Version 2 |
+|---|---|---|
+| Selection modes | Age and/or latest N | Adds all eligible (`--all`, `select_all: true`), mutually exclusive with age and latest N (§2.5) |
+| `policy` | No `select_all` | Required boolean `select_all` (§4.2.1) |
+| Reason codes | — | `all-eligible` (`selected`), after `outside-latest` in registry order (§3.3) |
+| Schema | [`preview-v1.schema.json`](preview-v1.schema.json) | [`preview-v2.schema.json`](preview-v2.schema.json): `schema_version: 2`, `policy.select_all`, and a `oneOf` rejecting inconsistent selector combinations; otherwise identical |
+| Fixtures | `01`–`15` (fixture version 1) | Unchanged, plus `16-select-all-eligible` (fixture version 2) |
+| Ranking | Stated under `--keep-latest` | The same rule, stated for both modes (§2.5) |
+
+Unchanged: root groups, last activity, scope, exclusion, protections,
+statuses and precedence, ordering, determinism, the meaning of every other
+field, privacy defaults (titles opt-in), capabilities, extensions, and the
+separation of previews from saved plans (§1).
+
+Upgrading a backend from version 1:
+
+1. Add `--all` with the rules of §2.5: mutually exclusive with
+   `--older-than` and `--keep-latest`, independent of `--project`, zero
+   values still refused, no override of any safety rule.
+2. Emit `schema_version: 2` and `policy.select_all` in every preview, and
+   validate previews against [`preview-v2.schema.json`](preview-v2.schema.json).
+3. Add `all-eligible` to the reason registry after `outside-latest`.
+4. Run every fixture of both fixture versions (§6).
+5. Informative, since saved plans are backend-specific (§1): a backend
+   whose saved plans record the policy should record the selection mode
+   explicitly, re-evaluate it in full before acting, and make builds that
+   predate it refuse such plans rather than misread them.
