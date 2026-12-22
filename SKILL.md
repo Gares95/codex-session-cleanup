@@ -1,6 +1,6 @@
 ---
 name: codex-session-cleanup
-description: Safely preview, archive, or permanently delete old local Codex session history using age, latest-count, and exact current-project retention rules. Use for requests to clean Codex sessions older than a duration, keep the most recently used sessions, archive old sessions, delete explicitly identified old session history, or show what a retention policy would affect. Do not use for logs, configuration, authentication, memories, skills, plugins, worktrees, or general Codex cleanup.
+description: Safely preview, archive, or permanently delete local Codex session history using all-eligible, age, latest-count, and exact current-project retention rules. Use for requests to show all eligible Codex conversations, clean sessions older than a duration, keep the most recently used sessions, archive sessions, delete explicitly identified session history, or show what a retention policy would affect. Do not use for logs, configuration, authentication, memories, skills, plugins, worktrees, or general Codex cleanup.
 ---
 
 # Codex Session Cleanup
@@ -14,6 +14,9 @@ rollout files, databases, indexes, or other state directly.
 
 Use only the helper's narrow policy arguments:
 
+- Map “show every conversation in this project” or “all eligible sessions” to
+  `--all`. This selects every eligible conversation in the chosen project
+  scope regardless of age; protections and exclusions still apply.
 - Map “older than 48 hours” to `--older-than 48h`; durations are positive whole
   hours or days such as `24h`, `7d`, and `30d`.
 - Map “keep my latest 5 sessions” to `--keep-latest 5`, meaning five root
@@ -25,13 +28,16 @@ Use only the helper's narrow policy arguments:
   conversation enters scope when any member matches, but a related member in
   another cwd excludes the whole conversation.
 - Use `--project all` only for wording such as “across all projects.”
+- Never confuse selector `--all` with scope `--project all`. Use both only when
+  the user explicitly requests every eligible conversation across projects.
 - Default ambiguous “clean” or “remove old sessions” wording to
   `--action archive`.
 - Use `--action delete` only when irreversible deletion is explicit. Ask before
   proceeding if permanent intent is genuinely ambiguous.
-- Require at least one retention selector. For “clean up Codex,” ask for an age
-  or latest-count policy and explain that this skill affects session history
-  only.
+- Require exactly `--all` or at least one age/latest-count selector. `--all`
+  cannot be combined with `--older-than` or `--keep-latest`. For “clean up
+  Codex,” ask whether the user means an age rule, a latest-count rule, or all
+  eligible history, and explain that this skill affects session history only.
 
 One conversation is an ordinary interactive root plus all discoverable spawned
 descendants affected by Codex's cascade. Its activity is the newest
@@ -64,6 +70,17 @@ Resolve this `SKILL.md` file's directory and run its bundled helper with
 python3 <skill-directory>/scripts/cleanup_sessions.py \
   --older-than 7d --keep-latest 5 --project current --action archive
 ```
+
+For all eligible conversations in the current project, preview with:
+
+```bash
+python3 <skill-directory>/scripts/cleanup_sessions.py \
+  --all --project current --action archive
+```
+
+`--action archive` identifies the proposed action in that preview. It does not
+authorize mutation; without `--apply` or `--apply-plan`, the helper reports
+`previewed action: archive` and makes no changes.
 
 Use `--details` when the user needs full UUIDs and expanded state. Use `--json`
 when shared structured preview output is requested. JSON titles are `null`
@@ -127,6 +144,11 @@ consumed, or consumed plan; generate and review a new preview.
 The JSON preview schema is not the deletion manifest and never authorizes
 mutation. Do not attempt to apply JSON captured from `--json`; only a private
 manifest created by `--save-plan` is accepted by `--apply-plan`.
+
+For an explicit request to permanently delete every eligible conversation,
+use `--all --action delete --save-plan ...`, review that exact manifest, and
+then use only `--apply-plan ...`. Never replace the reviewed-plan workflow with
+ordinary `--apply`.
 
 ## Report the outcome
 

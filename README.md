@@ -27,6 +27,7 @@ their mutation capabilities differ.
 | Permanent delete | Yes — irreversible; reviewed saved plan required |
 | Filter by age | Yes |
 | Keep latest N conversations | Yes — root thread plus descendants |
+| Select every eligible conversation | Yes — protections and scope still apply |
 | Current-project filtering | Yes — exact normalized cwd |
 
 ## Installation
@@ -55,6 +56,7 @@ Natural-language requests the skill understands include:
 
 - “Preview Codex sessions older than 30 days.”
 - “Keep my latest 5 conversations.”
+- “Show every eligible conversation in this project.”
 - “Archive old sessions for this project.”
 - “Delete sessions older than 30 days.”
 
@@ -71,6 +73,19 @@ Preview current-project sessions older than 30 days without making changes:
 python3 "$CLEANUP_SKILL/scripts/cleanup_sessions.py" \
   --older-than 30d --project current --action archive
 ```
+
+Preview every eligible conversation in the current project, regardless of
+age, without making changes:
+
+```bash
+python3 "$CLEANUP_SKILL/scripts/cleanup_sessions.py" \
+  --all --project current --action archive
+```
+
+`--all` means all **eligible** conversations in the chosen project scope. It
+does not mean all projects and it never bypasses protections or exclusions.
+`--action archive` names the operation being previewed; without `--apply`, the
+helper prints `previewed action: archive` and remains read-only.
 
 After reviewing that preview, archive the same policy with Codex's reversible
 native operation:
@@ -97,7 +112,7 @@ python3 "$CLEANUP_SKILL/scripts/cleanup_sessions.py" \
 ```
 
 > [!IMPORTANT]
-> **Compatibility status (last verified 2026-10-31):** Codex CLI 0.165.0
+> **Compatibility status (last verified 2026-12-21):** Codex CLI 0.179.0
 > exposes pinning through `Thread.section` and paginated
 > `threadSection/list`. The helper discovers the unique built-in `Pinned`
 > section and validates the installed generated schema on every invocation.
@@ -108,6 +123,8 @@ python3 "$CLEANUP_SKILL/scripts/cleanup_sessions.py" \
 
 Supported selectors are deliberately narrow:
 
+- `--all` selects every eligible conversation in the chosen project scope,
+  regardless of age. Protected and excluded conversations remain untouched.
 - `--older-than 48h` or `--older-than 7d` selects conversations whose newest
   member `recencyAt` is strictly before the absolute cutoff.
 - `--keep-latest 5` retains the five most recently active conversations.
@@ -119,6 +136,13 @@ Supported selectors are deliberately narrow:
   match.
 - `--project all` explicitly considers all discoverable projects.
 - `--action archive` is the default. Permanent deletion must be explicit.
+
+`--all` is a retention selector and cannot be combined with `--older-than` or
+`--keep-latest`. `--project all` is a scope, not a selector: use
+`--all --project all` only when the user explicitly wants every eligible
+discoverable conversation across projects. Zero-valued age/latest selectors
+remain invalid; use `--all` when no age or latest-N retention rule should keep
+a conversation.
 
 One conversation is an ordinary interactive root thread plus every spawned
 descendant that Codex would affect when acting on that root. Its activity is
@@ -177,7 +201,7 @@ Discovery uses `thread/list` with `useStateDbOnly: true`. Consequently:
 - fully out-of-scope groups are omitted from the preview and ranking.
 
 This utility does not claim to cover every file that may exist in Codex
-history. Codex 0.165.0 still documents and exposes a normal `thread/list` mode
+history. Codex 0.179.0 still exposes a normal `thread/list` mode
 that scans rollout files and repairs state-database metadata. The helper does
 not use that mode because a preview must not silently repair local Codex state.
 There is currently no supported way to gain that extra completeness while
@@ -195,8 +219,9 @@ Human previews include sanitized titles, last-used time and age, project path,
 archived state, root/descendant relationships, every group outcome, and shared
 reason codes. `--details` prints full UUIDs and expanded state.
 
-`--json` emits the shared stable-v1 `session-cleanup/preview` structure defined
-under `contract/`. Titles are `null` by default and appear only with
+`--json` emits the shared draft-v2 `session-cleanup/preview` structure defined
+under `contract/`; stable v1 remains frozen alongside it. Titles are `null` by
+default and appear only with
 `--include-titles`. Preview JSON is an audit/reporting artifact and cannot
 authorize mutation. It is deliberately separate from the private saved-plan
 manifest used by `--save-plan` and `--apply-plan`; JSON preview mode cannot be
@@ -212,7 +237,7 @@ cannot prove that an independent Codex/app-server process has not loaded a
 thread after discovery. Close other Codex clients before applying cleanup. The
 CLI's own ownership/refusal behavior remains an important final safeguard.
 
-The installed 0.165.0 archive/delete APIs accept a thread ID but expose no
+The installed 0.179.0 archive/delete APIs accept a thread ID but expose no
 conditional state token or atomic compare-and-mutate operation. A session can
 still change in the small interval between the last read and the Codex command.
 Codex ownership/refusal checks remain the final authority; the helper never
@@ -228,9 +253,12 @@ reviewed plan:
 3. Review the text output and private JSON file.
 4. Apply that file with `--apply-plan`.
 
-The manifest records its format version, creation time, absolute cutoff,
-policy, exact cwd, Codex home and CLI version, full candidate/descendant UUIDs,
-and all safety-critical metadata. It is created with mode `0600` on POSIX. Its
+The manifest records its format version, creation time, selector and cutoff,
+exact cwd, Codex home and CLI version, full candidate/descendant UUIDs, and all
+safety-critical metadata. New manifests use format version 2 so `--all` is
+explicit. Format-version-1 manifests remain loadable and receive the same full
+revalidation; they cannot represent `--all`. The file is created with mode
+`0600` on POSIX. Its
 digest detects accidental editing, but safety does not rely on the digest.
 Apply also regenerates the plan from Codex and compares the full effective
 candidate set.
@@ -261,6 +289,27 @@ Replace `<skill-directory>` with the installed skill directory.
 
 No policy flags are accepted with `--apply-plan`; the reviewed manifest shown
 in the quick start is the policy and candidate authority.
+
+### Preview every eligible conversation in this project
+
+```bash
+python3 <skill-directory>/scripts/cleanup_sessions.py \
+  --all --project current
+```
+
+This is the direct way to list what the default archive action would accept.
+It does not archive anything until `--apply` is added after review.
+
+### Save and review an all-eligible permanent-delete plan
+
+```bash
+python3 <skill-directory>/scripts/cleanup_sessions.py \
+  --all --project current --action delete \
+  --details --save-plan .local/cleanup-plan.json
+```
+
+Review the private file and apply it only with `--apply-plan`; ordinary
+`--action delete --apply` remains disabled.
 
 ### Keep the most recent N conversations
 
@@ -301,7 +350,8 @@ python3 <skill-directory>/scripts/cleanup_sessions.py \
 ```
 
 The document has `schema: "session-cleanup/preview"` and
-`schema_version: 1` from the stable shared contract. It reports selected,
+`schema_version: 2` from the draft shared contract. It reports `select_all`
+explicitly along with selected,
 retained, protected, and excluded groups,
 their ranks and reason codes, all root/descendant members, Codex capabilities,
 and Codex-specific metadata under `extensions.codex`.
@@ -352,7 +402,7 @@ Run the standard-library suite, including the isolated fake Codex integration:
 python3 -m unittest discover -s tests -v
 ```
 
-The suite verifies the vendored contract checksums, all 15 shared conformance
+The suite verifies the vendored contract checksums, all 16 shared conformance
 fixtures, shared preview schema shape, saved-plan replay/staleness rules, and
 isolated fake-Codex mutation behavior.
 

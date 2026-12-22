@@ -75,7 +75,7 @@ dependency, not a cloud integration declared by this package.
 The package does not hard-code support from a version string. Every invocation
 generates the installed Codex app-server schema and checks the exact fields and
 commands needed for safe discovery and mutation. Unsupported interfaces stop
-the operation. Codex CLI 0.169.0 is a tested version, not a permanent guarantee.
+the operation. Codex CLI 0.179.0 is a tested version, not a permanent guarantee.
 
 Requires Python 3.10+ and local access to the user's Codex installation and
 session state. A cloud sandbox without those resources cannot use the helper.

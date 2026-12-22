@@ -1,6 +1,6 @@
 ---
 name: codex-session-cleanup
-description: Safely preview, reversibly archive, or permanently delete old local Codex session history using age, latest-count, and exact current-project retention rules. Use when the user asks which Codex conversations are old, wants to keep only recent conversations, asks to archive old history, explicitly requests permanent deletion through a reviewed plan, or wants a compatibility check. Do not use for logs, configuration, authentication, memories, skills, plugins, worktrees, or general disk cleanup.
+description: Safely preview, reversibly archive, or permanently delete local Codex session history using all-eligible, age, latest-count, and exact current-project retention rules. Use when the user asks to show every eligible conversation, asks which conversations are old, wants to keep only recent conversations, asks to archive history, explicitly requests permanent deletion through a reviewed plan, or wants a compatibility check. Do not use for logs, configuration, authentication, memories, skills, plugins, worktrees, or general disk cleanup.
 version: 1.0.0
 summary: Review local Codex conversations, keep what matters, reversibly archive old history, and permanently delete only through a reviewed saved plan. Read-only by default, fail-closed, Codex-native for mutations, and open source under MIT.
 license: MIT
@@ -20,6 +20,7 @@ keywords:
   - keep latest Codex conversations
   - Codex history retention
 use_cases:
+  - Preview every eligible Codex conversation in a project
   - Preview Codex conversations older than a given age
   - Keep only the latest N Codex conversations for a project
   - Reversibly archive old Codex conversations
@@ -75,6 +76,9 @@ do not guess, inspect rollout files directly, or substitute another operation.
 
 Use only these policy arguments:
 
+- “all eligible conversations” maps to `--all`. It selects every eligible
+  conversation in the chosen project scope regardless of age, without
+  bypassing protections or exclusions.
 - “older than 48 hours / 7 days” maps to `--older-than 48h` / `--older-than 7d`.
 - “keep my latest 5” maps to `--keep-latest 5`. Latest N counts conversations,
   where one conversation is a root thread plus all affected descendants.
@@ -85,10 +89,13 @@ Use only these policy arguments:
   Current scope is an exact normalized cwd match; it never expands to parents,
   children, siblings, or similarly named directories.
 - Use `--project all` only when the user asks across all projects.
+- `--all` is the selector; `--project all` is the scope. Combine them only for
+  an explicit request to consider every eligible conversation across projects.
 - Archive is the default action for ambiguous cleanup language.
 - Add `--action delete` only when irreversible deletion is explicit.
-- At least one retention selector is required. Ask for an age or latest count
-  when the request is vague.
+- Require `--all` or at least one age/latest-count selector. Do not combine
+  `--all` with `--older-than` or `--keep-latest`. Ask which policy the user
+  wants when the request is vague.
 
 One conversation's activity is the newest app-server `recencyAt` among its root
 and descendants. Pinned, active, loaded, ephemeral, and otherwise unsafe
@@ -114,9 +121,19 @@ python3 -I /path/to/temporary/cleanup_sessions.py \
   --older-than 30d --project current --action archive
 ```
 
-Use `--details` for full UUIDs and expanded state. Use `--json` for the stable
-shared preview structure; titles remain `null` unless the user explicitly asks
-for identifying titles and `--include-titles` is added. Summarize selected,
+To preview every eligible conversation in the current project:
+
+```bash
+python3 -I /path/to/temporary/cleanup_sessions.py \
+  --all --project current --action archive
+```
+
+The action is only the proposed action until an apply mode is present. The
+human preview labels it `previewed action: archive` and makes no changes.
+
+Use `--details` for full UUIDs and expanded state. Use `--json` for the shared
+draft-v2 preview structure; titles remain `null` unless the user explicitly
+asks for identifying titles and `--include-titles` is added. Summarize selected,
 retained, protected, and excluded conversations, every affected descendant,
 and the reason codes. Say that no changes were made.
 
