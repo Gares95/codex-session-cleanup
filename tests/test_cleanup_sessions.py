@@ -95,8 +95,16 @@ def make_policy(
     keep_latest: int | None = None,
     project: str = "current",
     action: str = "archive",
+    select_all: bool = False,
 ) -> cleanup.Policy:
-    return cleanup.Policy(older_than, keep_latest, project, action, PROJECT)
+    return cleanup.Policy(
+        older_than,
+        keep_latest,
+        project,
+        action,
+        PROJECT,
+        select_all=select_all,
+    )
 
 
 def raw_thread(number: int, **overrides: object) -> dict[str, object]:
@@ -178,6 +186,28 @@ def validate_json_schema(
     root: dict[str, object],
     path: str = "$",
 ) -> None:
+    for keyword, required_matches in (
+        ("anyOf", "at least one"),
+        ("oneOf", "exactly one"),
+    ):
+        branches = schema.get(keyword)
+        if not isinstance(branches, list):
+            continue
+        matches = 0
+        for branch in branches:
+            if not isinstance(branch, dict):
+                raise AssertionError(f"{path}: {keyword} branch is not an object")
+            try:
+                validate_json_schema(value, branch, root, path)
+            except AssertionError:
+                continue
+            matches += 1
+        valid = matches >= 1 if keyword == "anyOf" else matches == 1
+        if not valid:
+            raise AssertionError(
+                f"{path}: {keyword} expected {required_matches} matching branch; got {matches}"
+            )
+
     reference = schema.get("$ref")
     if isinstance(reference, str):
         if not reference.startswith("#/"):
@@ -250,6 +280,27 @@ def validate_json_schema(
 
 
 class ContractIntegrityTests(unittest.TestCase):
+    STABLE_V1 = {
+        "SPEC-v1.md": "333213b802e4440b511175b595f02b95f1de64e0d2cd2820bda383bff62f4271",
+        "codex-handoff.md": "3b6abe696f56a1ca764f7bcf79c0226179dd2b904990f93013dc5734c0d15a5b",
+        "preview-v1.schema.json": "564dd17088822e05ef00bf4d38b488d048dd66296986d3b94228aca57f58a80a",
+        "fixtures/01-age-only.json": "e946f04203564669de9ac3aa7a3d0c780bffae65ba288a60a38d460b9ba89060",
+        "fixtures/02-keep-latest.json": "160b82ffb654c0858f8521b1fedc8aef864c21e27bbc107ca6693a4d1356fe0d",
+        "fixtures/03-combined-old-within-latest.json": "6bc37fc5a7ea31fe1cd510bc806d1b611793a50cc8c696e70317b7c2fcb08201",
+        "fixtures/04-combined-new-outside-latest.json": "5384a04ae455fb4a5c09543e9842ea2c14264579ef6269bc33c675faef30b4fb",
+        "fixtures/05-exact-project-boundary.json": "2ebd0e200878c002384ff87583fe2662f06fc5e9422afb63e2cea3def387710d",
+        "fixtures/06-all-projects.json": "304b55d53849994516b92a9d3b22d33c4bbb31c90f6f7016d0909f834b9af221",
+        "fixtures/07-old-root-recent-descendant.json": "03d5d9fa3e62252b4d44b3f40be241cf45eb4e893d023bc03957f64fe5fc8308",
+        "fixtures/08-latest-n-counts-groups.json": "057b16f6a8236d8e56c5b72db5f67d74b062c9cd64af24174b36a334b22f7799",
+        "fixtures/09-protected-descendant.json": "701d4ffc77ea24b2cb9dcbf1e0d09da6a353150fb0b973bfbfd54c5c65cfb069",
+        "fixtures/10-protected-occupies-rank.json": "25b92188bc1884562bbc3b16c29d9d729212a0ff61edc9e94a1c0c399aeb4a23",
+        "fixtures/11-related-outside-scope.json": "fd777cd8085ed45de1e048740d2fecede3684cb7fe1a0fc83f807d4ba661bb55",
+        "fixtures/12-equal-activity-tie-break.json": "d29e32b5a847e97d17f32a1dc8680fc3d83918bfb8f2fb4e59cbff806d60e017",
+        "fixtures/13-malformed-root-excluded.json": "a1da523203977941943e6fed0e3de24946ef42f220c042251d5dc582d541570d",
+        "fixtures/14-malformed-descendant-excluded.json": "ab2650f7111c4947f473b8f0d217c3bb54d963d3b5fc61e1b243231a3b5b1840",
+        "fixtures/15-pinned-group-protected.json": "8b38291ec83b67e5a22d4ecb95a162b95da64e0c6daac4dedb371eeb74f443ed",
+    }
+
     def test_vendored_contract_matches_sha256sums(self) -> None:
         contract_dir = ROOT / "contract"
         sums_path = contract_dir / "SHA256SUMS"
@@ -274,6 +325,17 @@ class ContractIntegrityTests(unittest.TestCase):
             if path.is_file() and path.name != "SHA256SUMS"
         }
         self.assertEqual(listed, present)
+
+    def test_stable_v1_contract_files_are_frozen(self) -> None:
+        contract_dir = ROOT / "contract"
+        for relative_name, expected in self.STABLE_V1.items():
+            with self.subTest(path=relative_name):
+                self.assertEqual(
+                    expected,
+                    hashlib.sha256(
+                        (contract_dir / relative_name).read_bytes()
+                    ).hexdigest(),
+                )
 
 
 class ContractConformanceTests(unittest.TestCase):
@@ -362,6 +424,7 @@ class ContractConformanceTests(unittest.TestCase):
             str(scope["mode"]),
             "archive",
             fixture_project_path(scope["path"] or "/work/repo"),
+            select_all=bool(policy_data.get("select_all", False)),
         )
         roots = [item for item in sessions.values() if item.parent_id is None]
         return (
@@ -377,7 +440,20 @@ class ContractConformanceTests(unittest.TestCase):
 
     def test_all_shared_fixtures_match_status_rank_and_reasons(self) -> None:
         fixture_paths = sorted((ROOT / "contract" / "fixtures").glob("*.json"))
-        self.assertEqual(15, len(fixture_paths))
+        self.assertEqual(16, len(fixture_paths))
+        self.assertEqual(
+            (15, 1),
+            (
+                sum(
+                    json.loads(path.read_text(encoding="utf-8"))["version"] == 1
+                    for path in fixture_paths
+                ),
+                sum(
+                    json.loads(path.read_text(encoding="utf-8"))["version"] == 2
+                    for path in fixture_paths
+                ),
+            ),
+        )
         for fixture_path in fixture_paths:
             with self.subTest(fixture=fixture_path.name):
                 fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
@@ -405,6 +481,10 @@ class ContractConformanceTests(unittest.TestCase):
                         set(expected["reasons_include"]).issubset(group.reasons),
                         (fixture_path.name, expected, group),
                     )
+                    self.assertFalse(
+                        set(expected.get("reasons_exclude", ())).intersection(group.reasons),
+                        (fixture_path.name, expected, group),
+                    )
 
     def test_shared_preview_validates_and_titles_are_opt_in(self) -> None:
         fixture = json.loads(
@@ -414,7 +494,7 @@ class ContractConformanceTests(unittest.TestCase):
         )
         plan, _ = self._fixture_plan(fixture)
         schema = json.loads(
-            (ROOT / "contract" / "preview-v1.schema.json").read_text(
+            (ROOT / "contract" / "preview-v2.schema.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -424,6 +504,8 @@ class ContractConformanceTests(unittest.TestCase):
             codex_version="codex-cli 0.test",
         )
         validate_json_schema(without_titles, schema, schema)
+        self.assertEqual(2, without_titles["schema_version"])
+        self.assertFalse(without_titles["policy"]["select_all"])
         self.assertTrue(
             all(
                 session["title"] is None
@@ -495,6 +577,64 @@ class RetentionPolicyTests(unittest.TestCase):
             [session_id(3), session_id(4)],
             [item.root.id for item in plan.candidates],
         )
+
+    def test_all_selects_every_eligible_group_without_retention_reasons(self) -> None:
+        safe = make_session(1, age_days=0)
+        pinned = make_session(2, age_days=100, pinned=True)
+        malformed = make_session(3, age_days=50)
+        plan = cleanup.build_plan(
+            [safe, pinned, malformed],
+            make_policy(select_all=True),
+            now=NOW,
+            malformed=[cleanup.UnsafeRecord(malformed.id, "metadata is malformed")],
+        )
+        groups = {group.tree.root.id: group for group in plan.groups}
+        self.assertEqual(
+            [safe.id], [candidate.root.id for candidate in plan.candidates]
+        )
+        self.assertEqual(("all-eligible",), groups[safe.id].reasons)
+        self.assertEqual("protected", groups[pinned.id].status)
+        self.assertIn("pinned", groups[pinned.id].reasons)
+        self.assertNotIn("all-eligible", groups[pinned.id].reasons)
+        self.assertEqual("excluded", groups[malformed.id].status)
+        self.assertIsNone(groups[malformed.id].rank)
+        self.assertFalse(any(group.status == "retained" for group in plan.groups))
+
+    def test_all_respects_exact_current_project_scope(self) -> None:
+        plan = cleanup.build_plan(
+            [
+                make_session(1, age_days=1),
+                make_session(2, age_days=1, cwd=OTHER_PROJECT),
+            ],
+            make_policy(select_all=True),
+            now=NOW,
+        )
+        self.assertEqual(
+            [session_id(1)], [candidate.root.id for candidate in plan.candidates]
+        )
+
+        all_projects = cleanup.build_plan(
+            [
+                make_session(1, age_days=1),
+                make_session(2, age_days=1, cwd=OTHER_PROJECT),
+            ],
+            make_policy(select_all=True, project="all"),
+            now=NOW,
+        )
+        self.assertEqual(
+            {session_id(1), session_id(2)},
+            {candidate.root.id for candidate in all_projects.candidates},
+        )
+
+    def test_all_cannot_be_combined_with_other_selectors(self) -> None:
+        for policy in (
+            make_policy(select_all=True, older_than=dt.timedelta(days=1)),
+            make_policy(select_all=True, keep_latest=1),
+        ):
+            with self.subTest(policy=policy), self.assertRaisesRegex(
+                cleanup.CleanupError, "cannot be combined"
+            ):
+                cleanup.build_plan([], policy, now=NOW)
 
     def test_current_project_requires_exact_cwd(self) -> None:
         sessions = [
@@ -1289,6 +1429,64 @@ class ManifestAndRenderingTests(unittest.TestCase):
         )
         self.assertEqual(plan.policy.cutoff, saved.policy.cutoff)
         self.assertEqual("codex-cli 0.test", saved.codex_version)
+        self.assertEqual(2, saved.document["version"])
+        self.assertFalse(saved.document["policy"]["selectAll"])
+
+    def test_all_selector_round_trips_in_version_2_manifest(self) -> None:
+        plan = cleanup.build_plan(
+            [make_session(1, age_days=0)],
+            make_policy(select_all=True, action="delete"),
+            now=NOW,
+        )
+        document = cleanup.plan_document(
+            plan,
+            CODEX_HOME,
+            codex_version="codex-cli 0.test",
+            state="ready",
+        )
+        self.assertEqual(2, document["version"])
+        self.assertTrue(document["policy"]["selectAll"])
+        self.assertIsNone(document["policy"]["olderThanSeconds"])
+        self.assertIsNone(document["policy"]["keepLatest"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "all-plan.json"
+            cleanup.save_plan_manifest(path, document)
+            saved = cleanup.load_saved_plan(path)
+        self.assertTrue(saved.policy.select_all)
+        self.assertEqual([session_id(1)], [item.root.id for item in saved.candidates])
+
+    def test_version_1_manifest_remains_loadable_with_full_revalidation(self) -> None:
+        document = cleanup.plan_document(
+            self.make_delete_plan(),
+            CODEX_HOME,
+            codex_version="codex-cli 0.test",
+            state="ready",
+        )
+        document["version"] = 1
+        document["policy"].pop("selectAll")
+        document["integrity"] = cleanup.document_integrity(document)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "version-1-plan.json"
+            cleanup.save_plan_manifest(path, document)
+            saved = cleanup.load_saved_plan(path)
+        self.assertEqual(1, saved.document["version"])
+        self.assertFalse(saved.policy.select_all)
+        self.assertEqual("delete", saved.policy.action)
+
+    def test_manifest_rejects_inconsistent_all_selector_even_with_digest(self) -> None:
+        document = cleanup.plan_document(
+            self.make_delete_plan(),
+            CODEX_HOME,
+            codex_version="codex-cli 0.test",
+            state="ready",
+        )
+        document["policy"]["selectAll"] = True
+        document["integrity"] = cleanup.document_integrity(document)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "invalid-all-plan.json"
+            cleanup.save_plan_manifest(path, document)
+            with self.assertRaisesRegex(cleanup.ManifestError, "cannot be combined"):
+                cleanup.load_saved_plan(path)
 
     def test_legacy_ranking_description_remains_loadable_and_revalidated(self) -> None:
         document = cleanup.plan_document(
@@ -1427,7 +1625,9 @@ class ManifestAndRenderingTests(unittest.TestCase):
         parsed = json.loads(cleanup.render_plan_json(preview))
         rendered = cleanup.render_shared_preview(preview, details=True)
         self.assertEqual("codex-session-cleanup-plan", manifest["format"])
+        self.assertEqual(2, manifest["version"])
         self.assertEqual("session-cleanup/preview", parsed["schema"])
+        self.assertEqual(2, parsed["schema_version"])
         self.assertNotIn("integrity", parsed)
         self.assertEqual(
             manifest["candidates"][0]["root"]["id"],
@@ -1437,6 +1637,8 @@ class ManifestAndRenderingTests(unittest.TestCase):
         self.assertIn(session_id(2), rendered)
         self.assertIn("PERMANENT DELETION IS IRREVERSIBLE", rendered)
         self.assertIn("parent:", rendered)
+        self.assertIn("previewed action: delete", rendered)
+        self.assertNotIn("\n  action: delete", rendered)
 
     def test_titles_are_sanitized_and_truncated(self) -> None:
         unsafe = "title\x1b[31m\n" + "x" * 300
@@ -1518,12 +1720,14 @@ class IsolatedFakeCodexIntegrationTests(unittest.TestCase):
             self.assertEqual(0, exit_code)
             document = json.loads(output.getvalue())
             schema = json.loads(
-                (ROOT / "contract" / "preview-v1.schema.json").read_text(
+                (ROOT / "contract" / "preview-v2.schema.json").read_text(
                     encoding="utf-8"
                 )
             )
             validate_json_schema(document, schema, schema)
             self.assertEqual("session-cleanup/preview", document["schema"])
+            self.assertEqual(2, document["schema_version"])
+            self.assertFalse(document["policy"]["select_all"])
             self.assertTrue(
                 all(
                     session["title"] is None
@@ -1783,6 +1987,8 @@ class InterfaceValidationTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(cleanup.argparse.ArgumentTypeError):
                     cleanup.parse_duration(value)
+        with self.assertRaisesRegex(cleanup.argparse.ArgumentTypeError, "use --all"):
+            cleanup.parse_duration("0d")
 
     def test_no_selector_is_refused(self) -> None:
         with redirect_stderr(io.StringIO()):
@@ -1792,9 +1998,29 @@ class InterfaceValidationTests(unittest.TestCase):
             cleanup.build_plan([], make_policy(), now=NOW)
 
     def test_keep_latest_zero_is_refused(self) -> None:
-        with redirect_stderr(io.StringIO()):
+        error = io.StringIO()
+        with redirect_stderr(error):
             with self.assertRaises(SystemExit):
                 cleanup.parse_args(["--keep-latest", "0"])
+        self.assertIn("use --all", error.getvalue())
+
+    def test_all_is_a_selector_and_is_mutually_exclusive(self) -> None:
+        args = cleanup.parse_args(["--all"])
+        self.assertTrue(args.select_all)
+        self.assertEqual("current", args.project)
+        self.assertEqual("archive", args.action)
+        for arguments in (
+            ["--all", "--older-than", "1d"],
+            ["--all", "--keep-latest", "1"],
+        ):
+            with self.subTest(arguments=arguments), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cleanup.parse_args(arguments)
+
+    def test_project_all_is_scope_not_a_selector(self) -> None:
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                cleanup.parse_args(["--project", "all"])
 
     def test_apply_plan_needs_no_policy_but_rejects_policy_flags(self) -> None:
         args = cleanup.parse_args(["--apply-plan", "/tmp/fictional-plan.json"])
@@ -1808,6 +2034,11 @@ class InterfaceValidationTests(unittest.TestCase):
                         "--older-than",
                         "30d",
                     ]
+                )
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                cleanup.parse_args(
+                    ["--apply-plan", "/tmp/fictional-plan.json", "--all"]
                 )
 
     def test_compatibility_check_needs_no_selector(self) -> None:

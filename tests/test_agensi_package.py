@@ -85,7 +85,7 @@ class AgensiPackageBuildTests(unittest.TestCase):
 
     def test_packaged_script_is_byte_identical_to_canonical(self) -> None:
         self.assertEqual(CANONICAL_SCRIPT.read_bytes(), self.script.read_bytes())
-        self.assertEqual(114_047, self.script.stat().st_size)
+        self.assertEqual(117_177, self.script.stat().st_size)
 
     def test_frontmatter_matches_release(self) -> None:
         text = (self.package / "SKILL.md").read_text(encoding="utf-8")
@@ -158,7 +158,14 @@ class AgensiPackageBuildTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(0, completed.returncode, completed.stderr)
-        for flag in ("--older-than", "--keep-latest", "--apply", "--save-plan", "--apply-plan"):
+        for flag in (
+            "--older-than",
+            "--keep-latest",
+            "--all",
+            "--apply",
+            "--save-plan",
+            "--apply-plan",
+        ):
             self.assertIn(flag, completed.stdout)
 
 
@@ -325,8 +332,38 @@ class AgensiIsolatedScriptTests(unittest.TestCase):
         )
         titled = self.json_preview("--older-than", "30d", "--include-titles")
         self.assertTrue(any(session["title"] for group in titled["groups"] for session in group["sessions"]))
-        schema = json.loads((ROOT / "contract" / "preview-v1.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "contract" / "preview-v2.schema.json").read_text(encoding="utf-8"))
         canonical_tests.validate_json_schema(all_projects, schema, schema)
+
+    def test_all_preview_and_archive_apply_only_eligible_current_groups(self) -> None:
+        safe = self.thread(1, age_days=0)
+        pinned = self.thread(2, age_days=60, pinned=True)
+        other = self.thread(3, age_days=60, cwd=self.other_project)
+        self.state = self.make_state([safe, pinned, other])
+        self.write_state()
+
+        preview = self.json_preview("--all")
+        schema = json.loads(
+            (ROOT / "contract" / "preview-v2.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        canonical_tests.validate_json_schema(preview, schema, schema)
+        groups = {group["group_id"]: group for group in preview["groups"]}
+        self.assertEqual(2, preview["schema_version"])
+        self.assertTrue(preview["policy"]["select_all"])
+        self.assertEqual("selected", groups[self.session_id(1)]["status"])
+        self.assertEqual(["all-eligible"], groups[self.session_id(1)]["reasons"])
+        self.assertEqual("protected", groups[self.session_id(2)]["status"])
+        self.assertNotIn(self.session_id(3), groups)
+        self.assertEqual([], self.read_state()["mutations"])
+
+        applied = self.run_script("--all", "--action", "archive", "--apply")
+        self.assertEqual(0, applied.returncode, applied.stdout + applied.stderr)
+        self.assertEqual(
+            [{"action": "archive", "sessionId": self.session_id(1)}],
+            self.read_state()["mutations"],
+        )
 
     def test_pinned_loaded_active_and_malformed_groups_fail_closed(self) -> None:
         pinned = self.thread(1, age_days=60, pinned=True)
@@ -365,25 +402,69 @@ class AgensiIsolatedScriptTests(unittest.TestCase):
         self.assertEqual({self.session_id(1), self.session_id(2)}, {item["id"] for item in final["archived"]})
         self.assertEqual([self.session_id(3)], [item["id"] for item in final["active"]])
 
-    def test_delete_requires_saved_plan_and_replay_is_refused(self) -> None:
+    def test_all_delete_requires_saved_plan_and_replay_is_refused(self) -> None:
         self.state = self.make_state([self.thread(1, age_days=50), self.thread(2, age_days=2)])
         self.write_state()
-        rejected = self.run_script("--older-than", "30d", "--action", "delete", "--apply")
+        rejected = self.run_script("--all", "--action", "delete", "--apply")
         self.assertEqual(2, rejected.returncode)
         self.assertEqual([], self.read_state()["mutations"])
         plan = self.root / "plans" / "delete.json"
         plan.parent.mkdir()
         saved = self.run_script(
-            "--older-than", "30d", "--action", "delete", "--save-plan", str(plan)
+            "--all", "--action", "delete", "--save-plan", str(plan)
         )
         self.assertEqual(0, saved.returncode, saved.stdout + saved.stderr)
         self.assertEqual(0o600, stat.S_IMODE(plan.stat().st_mode))
         applied = self.run_script("--apply-plan", str(plan))
         self.assertEqual(0, applied.returncode, applied.stdout + applied.stderr)
-        self.assertEqual([{"action": "delete", "sessionId": self.session_id(1)}], self.read_state()["mutations"])
+        self.assertEqual(
+            [
+                {"action": "delete", "sessionId": self.session_id(2)},
+                {"action": "delete", "sessionId": self.session_id(1)},
+            ],
+            self.read_state()["mutations"],
+        )
         replay = self.run_script("--apply-plan", str(plan))
         self.assertEqual(2, replay.returncode)
         self.assertIn("already consumed", replay.stderr)
+
+    def test_all_delete_plan_rejects_new_eligible_membership(self) -> None:
+        self.state = self.make_state([self.thread(1, age_days=50)])
+        self.write_state()
+        plan = self.root / "all-delete.json"
+        saved = self.run_script(
+            "--all", "--action", "delete", "--save-plan", str(plan)
+        )
+        self.assertEqual(0, saved.returncode, saved.stdout + saved.stderr)
+        self.state["active"].append(self.thread(2, age_days=1))
+        self.write_state()
+
+        applied = self.run_script("--apply-plan", str(plan))
+        self.assertEqual(3, applied.returncode, applied.stdout + applied.stderr)
+        self.assertIn("fresh preview", applied.stderr)
+        self.assertEqual([], self.read_state()["mutations"])
+
+    def test_version_1_delete_plan_remains_applicable_after_revalidation(self) -> None:
+        self.state = self.make_state([self.thread(1, age_days=50)])
+        self.write_state()
+        plan = self.root / "version-1-delete.json"
+        saved = self.run_script(
+            "--older-than", "30d", "--action", "delete", "--save-plan", str(plan)
+        )
+        self.assertEqual(0, saved.returncode, saved.stdout + saved.stderr)
+        document = json.loads(plan.read_text(encoding="utf-8"))
+        document["version"] = 1
+        document["policy"].pop("selectAll")
+        document["integrity"] = canonical_tests.cleanup.document_integrity(document)
+        plan.write_text(json.dumps(document), encoding="utf-8")
+        plan.chmod(0o600)
+
+        applied = self.run_script("--apply-plan", str(plan))
+        self.assertEqual(0, applied.returncode, applied.stdout + applied.stderr)
+        self.assertEqual(
+            [{"action": "delete", "sessionId": self.session_id(1)}],
+            self.read_state()["mutations"],
+        )
 
     def test_stale_recency_and_new_descendant_delete_nothing(self) -> None:
         for scenario in ("recency", "descendant"):

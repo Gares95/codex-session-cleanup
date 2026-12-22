@@ -42,7 +42,8 @@ SAFE_STATUSES = ("notLoaded", "idle")
 PINNED_SECTION_NAME = "Pinned"
 DURATION_RE = re.compile(r"([1-9][0-9]*)([hd])\Z")
 PLAN_FORMAT = "codex-session-cleanup-plan"
-PLAN_VERSION = 1
+PLAN_VERSION = 2
+SUPPORTED_PLAN_VERSIONS = (1, 2)
 TOOL_VERSION = "1.0.0"
 EXIT_ERROR = 1
 EXIT_INVALID_PLAN = 2
@@ -82,6 +83,7 @@ class Policy:
     action: str
     current_cwd: str
     cutoff: dt.datetime | None = None
+    select_all: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -209,7 +211,10 @@ def parse_duration(value: str) -> dt.timedelta:
     """Parse a positive integer number of hours or days."""
     match = DURATION_RE.fullmatch(value)
     if not match:
-        raise argparse.ArgumentTypeError("duration must be a positive integer followed by h or d")
+        raise argparse.ArgumentTypeError(
+            "duration must be a positive integer followed by h or d; "
+            "use --all to select every eligible conversation"
+        )
     amount = int(match.group(1))
     return dt.timedelta(hours=amount) if match.group(2) == "h" else dt.timedelta(days=amount)
 
@@ -220,7 +225,9 @@ def positive_int(value: str) -> int:
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a positive integer") from exc
     if parsed < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
+        raise argparse.ArgumentTypeError(
+            "must be at least 1; use --all to select every eligible conversation"
+        )
     return parsed
 
 
@@ -230,12 +237,14 @@ def argument_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""examples:
   preview archive:  cleanup_sessions.py --older-than 7d --project current
+  preview all:      cleanup_sessions.py --all --project current
   apply archive:    cleanup_sessions.py --older-than 7d --project current --apply
   save delete plan: cleanup_sessions.py --older-than 30d --action delete --save-plan PLAN.json
   apply exact plan: cleanup_sessions.py --apply-plan PLAN.json
 
 Permanent deletion cannot use --apply; it requires a saved, reviewed plan.
 Latest N ranks root conversations; each root plus its descendants counts once.
+Without --apply or --apply-plan, every policy invocation is read-only.
 """,
     )
     parser.add_argument(
@@ -249,6 +258,15 @@ Latest N ranks root conversations; each root plus its descendants counts once.
         type=positive_int,
         metavar="N",
         help="retain the latest N root conversations in the selected scope",
+    )
+    parser.add_argument(
+        "--all",
+        dest="select_all",
+        action="store_true",
+        help=(
+            "select every eligible conversation in the chosen project scope; "
+            "protections and exclusions still apply"
+        ),
     )
     parser.add_argument(
         "--project",
@@ -308,6 +326,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     work_options = (
         args.older_than,
         args.keep_latest,
+        args.select_all,
         args.project,
         args.action,
         args.apply,
@@ -332,14 +351,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             args.action,
             args.save_plan,
         )
-        if any(value is not None for value in incompatible):
+        if args.select_all or any(value is not None for value in incompatible):
             parser.error("--apply-plan cannot be combined with policy or --save-plan options")
         return args
 
     args.project = args.project or "current"
     args.action = args.action or "archive"
-    if args.older_than is None and args.keep_latest is None:
-        parser.error("at least one of --older-than or --keep-latest is required")
+    if args.select_all and (
+        args.older_than is not None or args.keep_latest is not None
+    ):
+        parser.error("--all cannot be combined with --older-than or --keep-latest")
+    if not args.select_all and args.older_than is None and args.keep_latest is None:
+        parser.error("a selector is required: --all, --older-than, or --keep-latest")
     if args.save_plan is not None and args.apply:
         parser.error("--save-plan creates a preview and cannot be combined with --apply")
     if args.action == "delete" and args.apply:
@@ -517,6 +540,7 @@ def _unsafe_reason(session: Session) -> str | None:
 REASON_ORDER = (
     "older-than",
     "outside-latest",
+    "all-eligible",
     "invoking-session",
     "pinned",
     "running",
@@ -662,8 +686,28 @@ def build_plan(
     descendant_lookup: Callable[[Session], tuple[Sequence[Session], Sequence[UnsafeRecord]]] | None = None,
 ) -> Plan:
     """Evaluate retention once per root conversation and its descendants."""
-    if policy.older_than is None and policy.keep_latest is None:
-        raise CleanupError("at least one retention selector is required")
+    if not isinstance(policy.select_all, bool):
+        raise CleanupError("the --all setting must be true or false")
+    if policy.select_all:
+        if policy.older_than is not None or policy.keep_latest is not None:
+            raise CleanupError("--all cannot be combined with --older-than or --keep-latest")
+    elif policy.older_than is None and policy.keep_latest is None:
+        raise CleanupError("a selector is required: --all, --older-than, or --keep-latest")
+    if policy.older_than is not None and (
+        not isinstance(policy.older_than, dt.timedelta)
+        or policy.older_than <= dt.timedelta(0)
+    ):
+        raise CleanupError(
+            "--older-than must be positive; use --all to select every eligible conversation"
+        )
+    if policy.keep_latest is not None and (
+        isinstance(policy.keep_latest, bool)
+        or not isinstance(policy.keep_latest, int)
+        or policy.keep_latest < 1
+    ):
+        raise CleanupError(
+            "--keep-latest must be at least 1; use --all to select every eligible conversation"
+        )
     if now.tzinfo is None:
         raise CleanupError("the planning clock must be timezone-aware")
 
@@ -797,12 +841,14 @@ def build_plan(
 
         retention_reasons: list[str] = []
         selection_reasons: list[str] = []
-        if cutoff is not None:
+        if fixed_policy.select_all:
+            selection_reasons.append("all-eligible")
+        elif cutoff is not None:
             if activity < cutoff:
                 selection_reasons.append("older-than")
             else:
                 retention_reasons.append("newer-than-cutoff")
-        if fixed_policy.keep_latest is not None:
+        if not fixed_policy.select_all and fixed_policy.keep_latest is not None:
             assert rank is not None or exclusion_reasons
             if rank is not None and rank <= fixed_policy.keep_latest:
                 retention_reasons.append("within-latest")
@@ -1532,6 +1578,7 @@ def session_record(session: Session) -> dict[str, Any]:
 
 def policy_record(policy: Policy) -> dict[str, Any]:
     return {
+        "selectAll": policy.select_all,
         "olderThanSeconds": (
             int(policy.older_than.total_seconds())
             if policy.older_than is not None
@@ -1706,7 +1753,7 @@ def shared_preview_document(
     codex_version: str,
     include_titles: bool = False,
 ) -> dict[str, Any]:
-    """Render the shared stable-v1 preview; never use it as mutation authority."""
+    """Render the shared draft-v2 preview; never use it as mutation authority."""
     group_counts = {
         "examined": len(plan.groups),
         "selected": 0,
@@ -1792,7 +1839,7 @@ def shared_preview_document(
     cutoff = effective_cutoff(plan.policy, plan.now)
     return {
         "schema": "session-cleanup/preview",
-        "schema_version": 1,
+        "schema_version": 2,
         "agent": "codex",
         "agent_version": sanitize_title(codex_version, limit=120) or None,
         "tool": {"name": "codex-session-cleanup", "version": TOOL_VERSION},
@@ -1804,6 +1851,7 @@ def shared_preview_document(
             "path": plan.policy.current_cwd if plan.policy.project == "current" else None,
         },
         "policy": {
+            "select_all": plan.policy.select_all,
             "older_than_seconds": (
                 int(plan.policy.older_than.total_seconds())
                 if plan.policy.older_than is not None
@@ -1937,7 +1985,8 @@ def render_shared_preview(
         f"  older than: {format_duration(dt.timedelta(seconds=policy['older_than_seconds']) if isinstance(policy, Mapping) and isinstance(policy.get('older_than_seconds'), int) else None)}",
         f"  cutoff: {policy.get('cutoff') if isinstance(policy, Mapping) and policy.get('cutoff') else 'not set'}",
         f"  keep latest conversations: {policy.get('keep_latest') if isinstance(policy, Mapping) and policy.get('keep_latest') is not None else 'not set'}",
-        f"  action: {action}",
+        f"  select all eligible: {policy.get('select_all') is True if isinstance(policy, Mapping) else False}",
+        f"  {'action' if applying else 'previewed action'}: {action}",
         "  ranking unit: root conversation (root plus descendants)",
     ]
     group_totals = totals.get("groups", {}) if isinstance(totals, Mapping) else {}
@@ -2117,8 +2166,9 @@ def render_plan(
         f"  older than: {format_duration(older_duration)}",
         f"  absolute cutoff: {cutoff_text}",
         f"  keep latest: {policy.get('keepLatest') if policy.get('keepLatest') is not None else 'not set'}",
-        f"  action: {action}",
-        "  latest-N ranking: roots and descendants in the selected project scope",
+        f"  select all eligible: {policy.get('selectAll') is True}",
+        f"  {'action' if applying else 'previewed action'}: {action}",
+        "  latest-N ranking: root conversations (each includes descendants)",
         "",
         f"Examined roots: {summary.get('examinedRoots', 0)}",
         f"Examined descendants: {summary.get('examinedDescendants', 0)}",
@@ -2324,7 +2374,7 @@ def _session_from_record(raw: Any, label: str) -> Session:
         raise ManifestError(str(exc)) from exc
 
 
-def _policy_from_record(raw: Any) -> Policy:
+def _policy_from_record(raw: Any, *, plan_version: int) -> Policy:
     if not isinstance(raw, Mapping):
         raise ManifestError("policy is not an object")
     expected = {
@@ -2336,7 +2386,14 @@ def _policy_from_record(raw: Any) -> Policy:
         "action",
         "latestRankingUniverse",
     }
+    if plan_version == 2:
+        expected.add("selectAll")
+    elif plan_version != 1:
+        raise ManifestError("plan manifest format/version is unsupported")
     _require_keys(raw, expected, "policy")
+    select_all = raw.get("selectAll", False)
+    if not isinstance(select_all, bool):
+        raise ManifestError("policy.selectAll is invalid")
     older_seconds = raw.get("olderThanSeconds")
     keep_latest = raw.get("keepLatest")
     cutoff_value = raw.get("absoluteCutoff")
@@ -2352,7 +2409,12 @@ def _policy_from_record(raw: Any) -> Policy:
         or keep_latest <= 0
     ):
         raise ManifestError("policy.keepLatest is invalid")
-    if older_seconds is None and keep_latest is None:
+    if select_all:
+        if older_seconds is not None or keep_latest is not None or cutoff_value is not None:
+            raise ManifestError(
+                "policy.selectAll cannot be combined with age or latest-count selectors"
+            )
+    elif older_seconds is None and keep_latest is None:
         raise ManifestError("manifest has no retention selector")
     if (older_seconds is None) != (cutoff_value is None):
         raise ManifestError("policy absolute cutoff does not match age selector")
@@ -2391,6 +2453,7 @@ def _policy_from_record(raw: Any) -> Policy:
         action=action,
         current_cwd=normalize_invoking_cwd(cwd),
         cutoff=cutoff,
+        select_all=select_all,
     )
 
 
@@ -2496,7 +2559,13 @@ def load_saved_plan(path: Path) -> SavedPlan:
     if not isinstance(raw, dict):
         raise ManifestError("plan manifest is not a JSON object")
     _require_keys(raw, DOCUMENT_KEYS, "manifest")
-    if raw.get("format") != PLAN_FORMAT or raw.get("version") != PLAN_VERSION:
+    plan_version = raw.get("version")
+    if (
+        raw.get("format") != PLAN_FORMAT
+        or isinstance(plan_version, bool)
+        or not isinstance(plan_version, int)
+        or plan_version not in SUPPORTED_PLAN_VERSIONS
+    ):
         raise ManifestError("plan manifest format/version is unsupported")
     integrity = raw.get("integrity")
     if not isinstance(integrity, str) or integrity != document_integrity(raw):
@@ -2530,7 +2599,7 @@ def load_saved_plan(path: Path) -> SavedPlan:
     for field in ("protected", "malformed"):
         if not isinstance(raw.get(field), list):
             raise ManifestError(f"manifest {field} is invalid")
-    policy = _policy_from_record(raw.get("policy"))
+    policy = _policy_from_record(raw.get("policy"), plan_version=plan_version)
     if (
         policy.older_than is not None
         and policy.cutoff != created_at - policy.older_than
@@ -2806,6 +2875,7 @@ def _make_policy(args: argparse.Namespace, current_cwd: str) -> Policy:
         project=args.project,
         action=args.action,
         current_cwd=current_cwd,
+        select_all=args.select_all,
     )
 
 
