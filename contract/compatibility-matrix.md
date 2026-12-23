@@ -1,22 +1,27 @@
 # Compatibility matrix
 
-Contract version 2 (draft) and version 1 (stable) against each backend.
-Both backends now conform to draft version 2 (SPEC §6). It stays a draft
-until it is promoted to stable by a separate, explicit decision; version 1
-remains stable, and its record below is unchanged.
+Contract version 2 (stable) and version 1 (stable) against each backend.
+Both backends conformed to version 2 (SPEC §6) before it was explicitly
+promoted from draft to stable on 2026-12-23; the promotion changed no rule,
+field, schema, or fixture. Version 1 remains stable, and its record below
+is unchanged.
 
 Legend: ✅ pass · ⏭️ skipped because a required capability is unsupported
 and reported as such (SPEC §6) · ❌ semantic failure.
 
-## Version 2 (draft)
+## Version 2 (stable)
 
-Claude Code measured 2026-12-21; Codex measured 2026-12-22. Both revisions
-are unmerged feature branches; neither is a release.
+Both implementations are merged into their public `main` branches, each
+with its public CI matrix passing 12/12. Neither has been tagged or released
+with version 2, and neither tool version changed. Claude Code was measured
+2026-12-21 on its feature branch and re-validated on `main` 2026-12-23;
+Codex was measured 2026-12-22 on its feature branch and re-validated on
+`main`.
 
 | Backend | Revision measured | Status |
 |---|---|---|
-| Claude Code (`claude-session-cleanup`) | `feat/all-selector-contract-v2` at `4ffd51a` (implementation and tests; unmerged feature branch, unreleased) | Conforms to the draft |
-| Codex (`codex-session-cleanup`) | `feat/all-selector-contract-v2` at `e07278a` (unmerged feature branch, unreleased; tool version 1.0.0; Codex CLI 0.179.0) | Conforms to the draft |
+| Claude Code (`claude-session-cleanup`) | `main` at `aa271d7` (fast-forward of `feat/all-selector-contract-v2`; public CI 12/12; not released; tool version 1.1.0) | Conforms |
+| Codex (`codex-session-cleanup`) | `main` at `70f0392` (fast-forward of `feat/all-selector-contract-v2`; public CI 12/12; not released; tool version 1.0.0; Codex CLI 0.179.0) | Conforms |
 
 ### Summary
 
@@ -28,7 +33,8 @@ are unmerged feature branches; neither is a release.
 | Preview validates against `preview-v2.schema.json` | ✅ | ✅ |
 | Every preview emits `schema_version: 2` and `policy.select_all` | ✅ | ✅ |
 | Contract files match `SHA256SUMS` | ✅ | ✅ |
-| Conforms to version 2 | ✅ (draft) | ✅ (draft) |
+| Public `main` CI (Linux, macOS, Windows; Python 3.10–3.13) | ✅ 12/12 | ✅ 12/12 |
+| Conforms to version 2 | ✅ | ✅ |
 
 How Claude Code was measured: `tests/test_conformance.py` runs the
 version-1 fixtures with `select_all` off and the version-2 fixture with it
@@ -36,20 +42,25 @@ on, through the real grouping and policy code, and checks status, rank,
 `reasons_include`, and `reasons_exclude`; it also pins the SHA-256 of every
 version-1 file and checks that `preview-v2.schema.json` differs from
 version 1 only as documented. `tests/test_cli.py` validates previews of
-every selection mode against `preview-v2.schema.json`. Full suite: 293
-tests, 6 skips on Linux (Python 3.12): the pinning fixture, four
-packaged-script copies of tests that patch the canonical module (run by
-`tools/test_agensi_bundle.py` instead), and one test that only runs off
-Linux. CI runs it on Linux, macOS, and Windows with Python 3.10 to 3.13.
+every selection mode against `preview-v2.schema.json`. Full suite on
+merged `main` at `aa271d7`: 293 tests, 6 skips on Linux (Python 3.12): the
+pinning fixture, four packaged-script copies of tests that patch the
+canonical module (run by `tools/test_agensi_bundle.py` instead), and one
+test that only runs off Linux. The suite against the generated package
+script: 207 tests, 1 skip (the pinning fixture). Public CI 12/12 on Linux,
+macOS, and Windows with Python 3.10 to 3.13 at `aa271d7`, on both the
+feature branch and `main`.
 
 How Codex was measured: its conformance tests run all 16 fixtures through
 the real policy engine with no skip path; previews (titles opt-in) validate
 against `preview-v2.schema.json`; the stable version-1 hashes stay pinned and
-`SHA256SUMS` is verified. Full suite: 101 tests, all passing; the suite
-against the extracted package script: 81 tests, all passing; public CI 12/12
-on Linux, macOS, and Windows at `e07278a`. A read-only compatibility probe
-passed against Codex CLI 0.179.0; no real Codex session was archived or
-deleted.
+`SHA256SUMS` is verified (23 of 23). On merged `main` at `70f0392`: full
+suite 101 tests, all passing; the suite against the extracted package
+script: 81 tests, all passing; shared fixtures 16 of 16 with no skips;
+public CI 12/12 on Linux, macOS, and Windows. The implementation was first
+measured at `e07278a` on the feature branch with the same results. A
+read-only compatibility probe passed against Codex CLI 0.179.0; no real
+Codex session was archived or deleted.
 
 ### Version-2 fixtures
 
@@ -244,7 +255,13 @@ These are reported through `capabilities`, `activity_timestamp`, and
   `policy.select_all`, reason `all-eligible`, `preview-v2.schema.json`, and
   fixture `16-select-all-eligible` (fixture version 2). Version 1 is kept
   unchanged as `SPEC-v1.md`, `preview-v1.schema.json`, and fixtures 01–15.
-  Both backends conform on their `feat/all-selector-contract-v2` branches
+  Both backends conformed on their `feat/all-selector-contract-v2` branches
   (Claude Code `4ffd51a`, measured 2026-12-21; Codex `e07278a`, measured
-  2026-12-22). Version 2 remains a draft: not promoted, merged, or
-  released.
+  2026-12-22) while version 2 was still a draft.
+- **Version 2 (2026-12-23).** Explicitly promoted from draft to stable
+  after both implementations were merged into `main` (Claude Code
+  `aa271d7`, Codex `70f0392`), each with public CI 12/12. Status wording
+  only (SPEC status and §5, this matrix); no rule, field, schema, or
+  fixture changed: `schema_version` stays 2, and `preview-v2.schema.json`
+  and all 16 fixtures are byte-identical. Version 1 stays stable and
+  frozen. No tool version, tag, or release changed.

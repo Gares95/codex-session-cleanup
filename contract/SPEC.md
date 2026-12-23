@@ -1,4 +1,4 @@
-# Session cleanup contract, version 2 (draft)
+# Session cleanup contract, version 2
 
 This contract aligns `claude-session-cleanup` and `codex-session-cleanup` so
 that a future single skill (`agent-session-cleanup`) can drive both through
@@ -19,14 +19,15 @@ There is no shared runtime package. Each repository vendors this directory
 (byte-identical copy, verified by `SHA256SUMS`) and tests its own
 implementation against it.
 
-Status: **draft, version 2.** Version 2 adds one selection mode, the
+Status: **stable, version 2.** Version 2 adds one selection mode, the
 explicit all-eligible selector (`--all`, `select_all`; §2.5), and changes
-nothing else ([§7](#7-changes-from-version-1)). It becomes stable only when
-both backends conform (§6); see
-[`compatibility-matrix.md`](compatibility-matrix.md). Until then it may
-still change. Version 1 remains stable and is kept unchanged in
-[`SPEC-v1.md`](SPEC-v1.md) and
-[`preview-v1.schema.json`](preview-v1.schema.json). Changes follow §5.
+nothing else ([§7](#7-changes-from-version-1)). Both backends conformed
+(§6) before it was explicitly promoted from draft to stable on 2026-12-23;
+see [`compatibility-matrix.md`](compatibility-matrix.md). It is frozen:
+changes follow §5, and an incompatible change requires a later contract
+version. Version 1 remains stable and frozen, kept unchanged as historical
+compatibility material in [`SPEC-v1.md`](SPEC-v1.md) and
+[`preview-v1.schema.json`](preview-v1.schema.json).
 
 ## 1. Scope and non-goals
 
@@ -408,8 +409,12 @@ Example (the Codex backend):
   fixtures (§6) never change.
 - Version 2 adds the required core field `policy.select_all`, the
   all-eligible selection mode, and the reason code `all-eligible` (§7).
-  While it is a draft it may still change, by agreement between both
-  backends; once it is stable the rules below apply to it.
+  It was promoted from draft to stable on 2026-12-23 without changing any
+  rule, field, schema, or fixture, and is now frozen under the rules below.
+  [`preview-v2.schema.json`](preview-v2.schema.json) is byte-identical to
+  the schema both backends were measured against; its `title` and
+  `description` annotations still say "draft", are informative only, and
+  do not affect validation.
 - Within a stable version:
   - new reason codes (§3.3), mutation-blocker codes, warning codes, and
     `title_source` / `last_activity_source` values may be added;

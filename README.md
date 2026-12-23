@@ -219,7 +219,7 @@ Human previews include sanitized titles, last-used time and age, project path,
 archived state, root/descendant relationships, every group outcome, and shared
 reason codes. `--details` prints full UUIDs and expanded state.
 
-`--json` emits the shared draft-v2 `session-cleanup/preview` structure defined
+`--json` emits the shared stable-v2 `session-cleanup/preview` structure defined
 under `contract/`; stable v1 remains frozen alongside it. Titles are `null` by
 default and appear only with
 `--include-titles`. Preview JSON is an audit/reporting artifact and cannot
@@ -350,7 +350,7 @@ python3 <skill-directory>/scripts/cleanup_sessions.py \
 ```
 
 The document has `schema: "session-cleanup/preview"` and
-`schema_version: 2` from the draft shared contract. It reports `select_all`
+`schema_version: 2` from the stable shared contract. It reports `select_all`
 explicitly along with selected,
 retained, protected, and excluded groups,
 their ranks and reason codes, all root/descendant members, Codex capabilities,
